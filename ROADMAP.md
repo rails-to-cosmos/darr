@@ -9,6 +9,9 @@
 - Profile management: save (overwrite-aware), load, delete (autorandr).
 - Hot-plug watcher (off by default, `darr-watch-mode`).
 - Disconnected-display guards: clean `user-error` instead of crash.
+- Disconnected ports hidden from the list by default (`darr-show-disconnected`,
+  `T` toggles). xrandr re-reports ports on every query, so they can't be
+  deleted, only hidden; connected-but-off displays stay visible.
 - Lint-clean, byte-compile clean (`byte-compile-error-on-warn t`).
 - ERT tests for parser + xrandr-args round-trip (8 tests, all passing).
 - Makefile targets: `test`, `lint`, `compile`, `clean`, `all`.
@@ -72,7 +75,9 @@ Estimate: ~300 lines + tests.
 
 - `darr--move` picks the *first* enabled display as its anchor, not the
   *nearest*. With 3+ displays, this can move the wrong direction.
-- The minimap doesn't show **disconnected** outputs at all — intentional,
-  but undocumented. Could add a faded / dashed-border rendering for them.
+- Neither the minimap nor the list shows **disconnected** outputs by
+  default (`darr-show-disconnected` / `T` reveal them in the list; the
+  minimap still skips them since they have no geometry). Could add a
+  faded / dashed-border rendering for revealed disconnected ports.
 - `darr-on-connect-hook` is documented in README, but the example doesn't
   show that an `autorandr --change` invocation is the canonical handler.

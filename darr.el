@@ -25,6 +25,7 @@
 ;;   P         mark as primary
 ;;   d         disable display
 ;;   e         enable display
+;;   T         toggle showing disconnected outputs
 ;;   C-c C-c   apply with xrandr
 ;;   C-c C-k   revert: discard unapplied changes (re-read from xrandr)
 ;;   C-c C-s   save current as autorandr profile
@@ -60,6 +61,16 @@
 (defcustom darr-canvas-width 60
   "Width (in characters) of the layout minimap drawn above the rows."
   :type 'integer
+  :group 'darr)
+
+(defcustom darr-show-disconnected nil
+  "Whether to list disconnected outputs in the layout buffer.
+Disconnected outputs are physical ports with nothing plugged in;
+xrandr re-reports them on every query, so they cannot be removed, only
+hidden.  Nil (the default) keeps them out of the buffer; the `T' key
+toggles them on per-session.  Connected-but-off displays are always
+shown regardless of this setting."
+  :type 'boolean
   :group 'darr)
 
 (defcustom darr-on-connect-hook nil
@@ -268,6 +279,7 @@ Asks for confirmation when there are unapplied changes."
     (define-key m "P" #'darr-toggle-primary)
     (define-key m "d" #'darr-disable)
     (define-key m "e" #'darr-enable)
+    (define-key m "T" #'darr-toggle-disconnected)
     (define-key m (kbd "C-c C-c") #'darr-apply)
     (define-key m (kbd "C-c C-k") #'darr-revert)
     (define-key m (kbd "C-c C-s") #'darr-save-profile)
@@ -373,14 +385,21 @@ No-op when there's nothing enabled with geometry."
                 "")
               "\n\n")
       (darr--render-minimap)
-      (dolist (out darr--state)
+      (dolist (out (darr--visible-outputs))
         (darr--render-output out)
         (insert "\n"))
+      (let ((hidden (unless darr-show-disconnected
+                      (cl-count-if-not #'darr-output-connected darr--state))))
+        (when (and hidden (> hidden 0))
+          (insert (propertize
+                   (format "  (press T to show %d disconnected port%s)\n"
+                           hidden (if (= hidden 1) "" "s"))
+                   'face 'shadow))))
       (insert "\n"
               (propertize
                (concat "n/p select  •  hjkl move  •  r/R res  F rate  o rotate"
                        "  •  P primary  d disable  e enable\n"
-                       "C-c C-c apply  •  C-c C-k revert  •  C-c C-s save  •  C-c C-l load  •  C-c C-d delete  •  g refresh  •  ? help\n")
+                       "C-c C-c apply  •  C-c C-k revert  •  C-c C-s save  •  C-c C-l load  •  C-c C-d delete  •  T disconnected  •  g refresh  •  ? help\n")
                'face 'shadow)))
     (darr--goto-selected)))
 
@@ -440,11 +459,28 @@ No-op when there's nothing enabled with geometry."
 (defun darr--all-names ()
   (mapcar #'darr-output-name darr--state))
 
+(defun darr--visible-outputs ()
+  "Outputs shown in the buffer, honoring `darr-show-disconnected'.
+Connected outputs (including connected-but-off) are always shown;
+disconnected ports are included only when `darr-show-disconnected' is
+non-nil."
+  (if darr-show-disconnected
+      darr--state
+    (cl-remove-if-not #'darr-output-connected darr--state)))
+
+(defun darr--visible-names ()
+  (mapcar #'darr-output-name (darr--visible-outputs)))
+
 (defun darr--ensure-selected ()
-  (unless (and darr--selected (darr--find darr--selected))
-    (setq darr--selected
-          (or (car (darr--connected-names))
-              (car (darr--all-names))))))
+  "Keep `darr--selected' pointing at a currently-visible output.
+Prefers the first connected output, then any visible one, then any
+output at all, so selection never dangles on a hidden row."
+  (let ((visible (darr--visible-names)))
+    (unless (and darr--selected (member darr--selected visible))
+      (setq darr--selected
+            (or (car (darr--connected-names))
+                (car visible)
+                (car (darr--all-names)))))))
 
 (defun darr--goto-selected ()
   "Move point onto the line of the currently-selected output."
@@ -459,22 +495,33 @@ No-op when there's nothing enabled with geometry."
     (unless found (goto-char (point-min)))))
 
 (defun darr-next ()
-  "Select the next display (wraps; cycles through all outputs)."
+  "Select the next display (wraps; cycles through visible outputs)."
   (interactive)
-  (let* ((names (darr--all-names))
+  (let* ((names (darr--visible-names))
          (idx (cl-position darr--selected names :test #'string=)))
     (setq darr--selected
           (nth (mod (1+ (or idx -1)) (length names)) names))
     (darr--render)))
 
 (defun darr-prev ()
-  "Select the previous display (wraps; cycles through all outputs)."
+  "Select the previous display (wraps; cycles through visible outputs)."
   (interactive)
-  (let* ((names (darr--all-names))
+  (let* ((names (darr--visible-names))
          (idx (cl-position darr--selected names :test #'string=)))
     (setq darr--selected
           (nth (mod (1- (or idx 1)) (length names)) names))
     (darr--render)))
+
+(defun darr-toggle-disconnected ()
+  "Toggle whether disconnected outputs are listed in the buffer.
+Disconnected ports cannot be deleted (xrandr re-reports them on every
+query); this just hides or reveals them.  See `darr-show-disconnected'."
+  (interactive)
+  (setq darr-show-disconnected (not darr-show-disconnected))
+  (darr--render)
+  (message (if darr-show-disconnected
+               "Showing disconnected outputs"
+             "Hiding disconnected outputs")))
 
 ;;; Mutations
 

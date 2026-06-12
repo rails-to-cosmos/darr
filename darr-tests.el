@@ -136,5 +136,43 @@ DP-3 connected (normal left inverted right x axis y axis) 510mm x 290mm
          (args (darr--xrandr-args)))
     (should (null args))))
 
+;;; Disconnected-output visibility
+
+(ert-deftest darr-test-visible-hides-disconnected-by-default ()
+  "With `darr-show-disconnected' nil, disconnected ports are filtered out."
+  (let* ((darr--state (darr--parse-xrandr darr-tests--xrandr-laptop-only))
+         (darr-show-disconnected nil)
+         (names (darr--visible-names)))
+    (should (equal names '("eDP-1")))
+    (should-not (member "HDMI-1" names))
+    (should-not (member "DP-1" names))))
+
+(ert-deftest darr-test-visible-shows-disconnected-when-enabled ()
+  "With `darr-show-disconnected' non-nil, every output is visible."
+  (let* ((darr--state (darr--parse-xrandr darr-tests--xrandr-laptop-only))
+         (darr-show-disconnected t)
+         (names (darr--visible-names)))
+    (should (= (length names) 3))
+    (should (member "HDMI-1" names))
+    (should (member "DP-1" names))))
+
+(ert-deftest darr-test-visible-keeps-connected-but-off ()
+  "A connected-but-off display stays visible even with disconnected hidden.
+Visibility keys off `connected', not `enabled', so a plugged-in but
+--off monitor is never hidden."
+  (let* ((darr--state (darr--parse-xrandr darr-tests--xrandr-connected-but-off))
+         (darr-show-disconnected nil)
+         (names (darr--visible-names)))
+    (should (member "DP-3" names))
+    (should-not (darr-output-enabled (darr--find "DP-3")))))
+
+(ert-deftest darr-test-ensure-selected-skips-hidden ()
+  "`darr--ensure-selected' never lands on a hidden disconnected output."
+  (let* ((darr--state (darr--parse-xrandr darr-tests--xrandr-laptop-only))
+         (darr-show-disconnected nil)
+         (darr--selected "DP-1"))     ; hidden disconnected port
+    (darr--ensure-selected)
+    (should (equal darr--selected "eDP-1"))))
+
 (provide 'darr-tests)
 ;;; darr-tests.el ends here

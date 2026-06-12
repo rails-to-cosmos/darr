@@ -51,13 +51,19 @@ Displays
 
 * eDP-1   2160x1350 @ 60Hz  +0+0  ★ primary
   HDMI-1  1920x1080 @ 60Hz  +2160+0
-  DP-1    (disconnected)
+  (press T to show 1 disconnected port)
 
 n/p select  •  hjkl move  •  r/R res  F rate  o rotate  •  P primary  d disable  e enable
-C-c C-c apply  •  C-c C-k revert  •  C-c C-s save  •  C-c C-l load  •  C-c C-d delete  •  g refresh  •  ? help
+C-c C-c apply  •  C-c C-k revert  •  C-c C-s save  •  C-c C-l load  •  C-c C-d delete  •  T disconnected  •  g refresh  •  ? help
 ```
 
 The buffer shows `[unapplied]` after any change until you `C-c C-c`.
+
+Disconnected ports (physical connectors with nothing plugged in) are
+hidden by default — xrandr re-reports them on every query, so they can't
+be deleted, only hidden. Press `T` to toggle them, or set
+`darr-show-disconnected` to `t` to show them always. A connected monitor
+that's currently `--off` is *not* disconnected and stays visible.
 
 ### Keys
 
@@ -70,6 +76,7 @@ The buffer shows `[unapplied]` after any change until you `C-c C-c`.
 | `o`       | Cycle rotation: normal → left → inverted → right                 |
 | `P`       | Mark display as primary                                          |
 | `d` / `e` | Disable / enable display (enable seeds sensible defaults)        |
+| `T`       | Toggle listing of disconnected outputs (hidden by default)       |
 | `g`       | Refresh from `xrandr --query`                                    |
 | `C-c C-c` | Apply current layout via `xrandr`                                |
 | `C-c C-k` | Revert: discard unapplied changes, re-read state from xrandr     |
