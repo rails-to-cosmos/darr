@@ -84,6 +84,19 @@ Each function is called with the output name."
   :type 'hook
   :group 'darr)
 
+(defcustom darr-auto-apply-on-change nil
+  "When non-nil, run `autorandr --change' on display hot-plug.
+Only affects `darr-watch-mode'.  On any connect or disconnect the
+watcher invokes autorandr, which re-applies the profile whose EDID
+fingerprint matches the current set of displays, restoring your saved
+arrangement after a monitor power-cycle or replug.  Requires saved
+autorandr profiles (see `darr-save-profile').
+
+Leave nil if you rely on autorandr's own udev/systemd hook, which does
+the same thing without Emacs running."
+  :type 'boolean
+  :group 'darr)
+
 ;;; Faces
 
 (defface darr-box
@@ -678,16 +691,16 @@ and place it to the right of the rightmost enabled display."
            ((not (darr-output-enabled out))
             (push "--off" args))
            (t
-            (if-let ((mode (darr-output-current-mode out)))
+            (if-let* ((mode (darr-output-current-mode out)))
                 (progn
                   (push "--mode" args)
                   (push mode args)
-                  (when-let ((r (darr-output-current-rate out)))
+                  (when-let* ((r (darr-output-current-rate out)))
                     (push "--rate" args)
                     (push (number-to-string r) args)))
               ;; No mode known — let xrandr pick the preferred one.
               (push "--auto" args))
-            (when-let ((g (darr-output-geometry out)))
+            (when-let* ((g (darr-output-geometry out)))
               (push "--pos" args)
               (push (format "%dx%d" (nth 0 g) (nth 1 g)) args))
             (push "--rotate" args)
@@ -706,6 +719,80 @@ and place it to the right of the rightmost enabled display."
 
 ;;; Profiles (autorandr)
 
+;;; EDID model names — used to suggest a per-monitor profile name
+
+(defun darr--hex-to-bytes (hex)
+  "Convert HEX (an even-length hex string) to a vector of byte integers."
+  (let* ((n (- (length hex) (mod (length hex) 2)))
+         (bytes (make-vector (/ n 2) 0)))
+    (cl-loop for i from 0 below n by 2
+             do (aset bytes (/ i 2)
+                      (string-to-number (substring hex i (+ i 2)) 16)))
+    bytes))
+
+(defun darr--edid-model-name (hex)
+  "Return the monitor model name encoded in EDID HEX, or nil.
+Reads the 0xFC monitor-name descriptor (bytes 54/72/90/108), whose
+payload is ASCII terminated by a line-feed.  Only the 128-byte base
+block is decoded; extension blocks are ignored."
+  (let ((bytes (darr--hex-to-bytes (substring hex 0 (min (length hex) 256)))))
+    (and (>= (length bytes) 126)
+         (cl-loop
+          for base in '(54 72 90 108)
+          when (and (= (aref bytes base) 0)
+                    (= (aref bytes (+ base 1)) 0)
+                    (= (aref bytes (+ base 2)) 0)
+                    (= (aref bytes (+ base 3)) #xFC))
+          thereis (let ((name (string-trim
+                               (cl-loop for i from 5 to 17
+                                        for b = (aref bytes (+ base i))
+                                        until (= b #x0a)
+                                        concat (char-to-string b)))))
+                    (and (not (string-empty-p name)) name))))))
+
+(defun darr--output-edids ()
+  "Return an alist of (OUTPUT-NAME . EDID-HEX) from `xrandr --prop'.
+Only outputs that report an EDID appear."
+  (let ((text (darr--call darr-xrandr-command "--prop"))
+        (result nil) (current nil) (in-edid nil) (hex-parts nil))
+    (cl-flet ((flush ()
+                     (when (and current hex-parts)
+                       (push (cons current (apply #'concat (nreverse hex-parts)))
+                             result))))
+      (dolist (line (split-string text "\n"))
+        (cond
+         ((string-match "^\\([A-Za-z0-9-]+\\) +\\(?:connected\\|disconnected\\)"
+                        line)
+          (flush)
+          (setq current (match-string 1 line) in-edid nil hex-parts nil))
+         ((string-match "^[ \t]+EDID:" line)
+          (setq in-edid t))
+         ((and in-edid (string-match "^[ \t]+\\([0-9a-fA-F]+\\)[ \t]*$" line))
+          (push (match-string 1 line) hex-parts))
+         ((and in-edid (string-match "^[ \t]+[^ \t]" line))
+          (setq in-edid nil))))
+      (flush))
+    (nreverse result)))
+
+(defun darr--slugify (s)
+  "Downcase S and collapse runs of non-alphanumerics into single hyphens."
+  (string-trim
+   (replace-regexp-in-string "[^a-z0-9]+" "-" (downcase s))
+   "-+" "-+"))
+
+(defun darr--suggested-profile-name ()
+  "Suggest a profile name from connected displays' EDID model names.
+Joins the model slug of each connected output with `+', falling back to
+the output name when its model can't be read.  Returns nil when nothing
+is connected."
+  (let* ((edids (condition-case nil (darr--output-edids) (error nil)))
+         (parts (cl-loop for n in (darr--connected-names)
+                         for model = (let ((hex (cdr (assoc n edids))))
+                                       (and hex (darr--edid-model-name hex)))
+                         collect (darr--slugify (or model n)))))
+    (when parts
+      (string-join (delete-dups parts) "+"))))
+
 ;;;###autoload
 (defun darr-list-profiles ()
   "List autorandr profiles."
@@ -721,18 +808,23 @@ and place it to the right of the rightmost enabled display."
       (error "")))
    "\n" t))
 
-(defun darr--read-profile (prompt &optional require-match)
+(defun darr--read-profile (prompt &optional require-match initial)
   "Prompt with PROMPT for an autorandr profile name.
 If REQUIRE-MATCH is non-nil, only existing profiles are accepted;
-otherwise the user may type a new name (used by save for overwrite UX)."
-  (completing-read prompt (darr--profile-list) nil require-match))
+otherwise the user may type a new name (used by save for overwrite UX).
+INITIAL, when non-nil, pre-fills the minibuffer as an editable
+suggestion."
+  (completing-read prompt (darr--profile-list) nil require-match initial))
 
 ;;;###autoload
 (defun darr-save-profile (name)
   "Save current layout as autorandr profile NAME.
 Completes against existing profiles so overwriting is easy; you may
-also type a new name.  Confirms before overwriting."
-  (interactive (list (darr--read-profile "Save profile: ")))
+also type a new name.  The minibuffer is pre-filled with a name derived
+from the connected monitors' EDID models (editable), so profiles land
+per display model by default.  Confirms before overwriting."
+  (interactive (list (darr--read-profile
+                      "Save profile: " nil (darr--suggested-profile-name))))
   (when (string-empty-p name)
     (user-error "No profile name given"))
   (let ((existing (member name (darr--profile-list))))
@@ -765,22 +857,39 @@ also type a new name.  Confirms before overwriting."
 (defvar darr--watcher-process nil)
 (defvar darr--last-connected nil)
 
+(defun darr--autorandr-change ()
+  "Run `autorandr --change', then re-read the resulting layout.
+Re-applies the profile matching the current displays and refreshes the
+buffer via `darr-refresh'.  Errors are demoted to a message so a watcher
+timer tick never aborts."
+  (with-demoted-errors "darr: autorandr --change failed: %s"
+    (darr--call darr-autorandr-command "--change")
+    (darr-refresh)
+    (message "darr: autorandr --change applied")))
+
 (defun darr--watch-tick ()
-  "Poll xrandr; fire hooks on connect/disconnect."
+  "Poll xrandr; fire hooks on connect/disconnect.
+When `darr-auto-apply-on-change' is non-nil, also run `autorandr
+--change' on any hot-plug so the profile matching the current displays
+is re-applied and the buffer is re-read from the resulting layout."
   (let* ((state (darr--parse-xrandr
                  (darr--call darr-xrandr-command "--query")))
          (connected (cl-remove-if-not #'darr-output-connected state))
-         (names (mapcar #'darr-output-name connected)))
-    (dolist (n names)
-      (unless (member n darr--last-connected)
-        (run-hook-with-args 'darr-on-connect-hook n)))
-    (dolist (n darr--last-connected)
-      (unless (member n names)
-        (run-hook-with-args 'darr-on-disconnect-hook n)))
-    (setq darr--last-connected names
-          darr--state state)
-    (when (get-buffer darr-buffer-name)
-      (darr--render))))
+         (names (mapcar #'darr-output-name connected))
+         (added (cl-set-difference names darr--last-connected :test #'string=))
+         (removed (cl-set-difference darr--last-connected names :test #'string=)))
+    (dolist (n added)
+      (run-hook-with-args 'darr-on-connect-hook n))
+    (dolist (n removed)
+      (run-hook-with-args 'darr-on-disconnect-hook n))
+    (setq darr--last-connected names)
+    (if (and darr-auto-apply-on-change (or added removed))
+        ;; autorandr changes the layout; `darr--autorandr-change' re-reads
+        ;; and re-renders via `darr-refresh'.
+        (darr--autorandr-change)
+      (setq darr--state state)
+      (when (get-buffer darr-buffer-name)
+        (darr--render)))))
 
 ;;;###autoload
 (define-minor-mode darr-watch-mode

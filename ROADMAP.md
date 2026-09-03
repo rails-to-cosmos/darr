@@ -81,3 +81,4 @@ Estimate: ~300 lines + tests.
   faded / dashed-border rendering for revealed disconnected ports.
 - `darr-on-connect-hook` is documented in README, but the example doesn't
   show that an `autorandr --change` invocation is the canonical handler.
+  (`darr-auto-apply-on-change` now wires this directly into the watcher.)

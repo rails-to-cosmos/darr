@@ -174,5 +174,33 @@ Visibility keys off `connected', not `enabled', so a plugged-in but
     (darr--ensure-selected)
     (should (equal darr--selected "eDP-1"))))
 
+;;; EDID model-name parsing (profile-name suggestion)
+
+(defun darr-tests--edid-hex (model)
+  "Build a 128-byte EDID hex string carrying MODEL in an 0xFC descriptor."
+  (let ((bytes (make-vector 128 0)))
+    (aset bytes 57 #xFC)                ; base 54 + 3 = monitor-name tag
+    (cl-loop for i from 0 below (length model)
+             do (aset bytes (+ 59 i) (aref model i)))
+    (aset bytes (+ 59 (length model)) #x0a) ; line-feed terminator
+    (mapconcat (lambda (b) (format "%02x" b)) bytes "")))
+
+(ert-deftest darr-test-edid-model-name ()
+  "The 0xFC descriptor payload is decoded and trimmed."
+  (should (equal (darr--edid-model-name (darr-tests--edid-hex "DELL U2723QE"))
+                 "DELL U2723QE"))
+  (should (equal (darr--edid-model-name (darr-tests--edid-hex "LG ULTRAFINE "))
+                 "LG ULTRAFINE")))
+
+(ert-deftest darr-test-edid-model-name-nil-on-junk ()
+  "Missing descriptor or too-short EDID yields nil, not an error."
+  (should (null (darr--edid-model-name "")))
+  (should (null (darr--edid-model-name (make-string 256 ?0)))))
+
+(ert-deftest darr-test-slugify ()
+  "Model strings collapse to lowercase hyphen slugs."
+  (should (equal (darr--slugify "DELL U2723QE") "dell-u2723qe"))
+  (should (equal (darr--slugify "  LG (UltraFine) 27\" ") "lg-ultrafine-27")))
+
 (provide 'darr-tests)
 ;;; darr-tests.el ends here

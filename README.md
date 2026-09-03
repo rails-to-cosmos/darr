@@ -98,11 +98,35 @@ Polls `xrandr` every 5 s and runs hooks on connect / disconnect:
           (lambda (name) (message "Display %s connected" name)))
 ```
 
+To re-apply your saved arrangement automatically on hot-plug (e.g. after
+a monitor power-cycle drops it back to a default layout), set:
+
+```elisp
+(setq darr-auto-apply-on-change t)
+```
+
+With `darr-watch-mode` on, any connect/disconnect then triggers
+`autorandr --change`, which applies the profile whose EDID fingerprint
+matches the current displays.
+
 **Probably not what you want.** Most distros wire autorandr to udev
 (`/usr/lib/udev/rules.d/40-monitor-hotplug.rules` triggers
 `autorandr --change`), which already auto-applies the matching profile
-on plug events. Enable `darr-watch-mode` only if that's missing on
-your system.
+on plug events — without Emacs running. Enable `darr-watch-mode` /
+`darr-auto-apply-on-change` only if that's missing on your system.
+
+## Profiles
+
+`C-c C-s` saves the current layout as an autorandr profile. The
+minibuffer is pre-filled with a name derived from the connected
+monitors' EDID model (e.g. `dell-u2723qe+lg-ultrafine`) — editable, so
+profiles land per display model by default. Multiple monitors are joined
+with `+`; a monitor whose model can't be read falls back to its output
+name.
+
+Since autorandr keys every profile by EDID fingerprint, the matching
+profile is what gets auto-applied on hot-plug — see the watcher section
+above and `darr-auto-apply-on-change`.
 
 ## Profile interop
 
