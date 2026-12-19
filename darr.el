@@ -3,7 +3,7 @@
 ;; Copyright (c) 2026 Dmitry Akatov
 ;; Author: Dmitry Akatov <dmitry.akatov@protonmail.com>
 ;; URL: https://github.com/rails-to-cosmos/darr
-;; Package-Version: 0.1.0
+;; Package-Version: 0.1.0.0.20261219.0
 ;; Package-Requires: ((emacs "28.1"))
 ;; Keywords: hardware, multimedia
 
